@@ -1,6 +1,6 @@
 // Times the wasm module's run_braid and run_fold in Node: best of 7 batches of at least 40 ms.
 import { readFileSync } from "node:fs";
-const SIZES = [384, 512, 576, 640, 704, 768, 1024, 1536, 2048, 4096, 16384, 65536, 1048576];
+const SIZES = [384, 512, 576, 640, 704, 768, 896, 1024, 1152, 1280, 1408, 1536, 2048, 4096, 16384, 65536, 1048576];
 const { instance } = await WebAssembly.instantiate(readFileSync(process.argv[2]), {});
 const x = instance.exports;
 console.log("mismatches against the bytewise CRC: " + x.mismatches());

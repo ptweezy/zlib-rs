@@ -81,7 +81,7 @@ fn main() {
         println!("{n} cases match the bytewise CRC");
         return;
     }
-    let sizes = [384usize, 512, 576, 640, 704, 768, 1024, 1536, 2048, 4096, 16384, 65536, 1 << 20];
+    let sizes = [384usize, 512, 576, 640, 704, 768, 896, 1024, 1152, 1280, 1408, 1536, 2048, 4096, 16384, 65536, 1 << 20];
     for &size in &sizes {
         let mut buf = vec![0u8; size + 64];
         rng_fill(&mut buf, 0xc0ffee ^ size as u64);
