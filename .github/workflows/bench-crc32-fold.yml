@@ -1,0 +1,127 @@
+name: crc32 fold bench
+
+# Times zlib-rs's crc32_braid::<5> against the fold from trifectatechfoundation/zlib-rs#649 on
+# GitHub-hosted runners, natively, without auto-vectorization, on 32-bit x86 and ARM, and as
+# wasm32 in Node. Each native cell is the best of three processes.
+
+on:
+  push:
+    branches:
+      - bench-crc32-fold
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+defaults:
+  run:
+    shell: bash
+    working-directory: .github/bench
+
+jobs:
+  native:
+    name: ${{ matrix.os }} ${{ matrix.rep }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, rep: 1 }
+          - { os: ubuntu-latest, rep: 2 }
+          - { os: ubuntu-latest, rep: 3 }
+          - { os: ubuntu-24.04-arm, rep: 1 }
+          - { os: macos-latest, rep: 1 }
+          - { os: macos-15-intel, rep: 1 }
+          - { os: windows-latest, rep: 1 }
+          - { os: windows-11-arm, rep: 1 }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable && rustup target add wasm32-unknown-unknown
+      - name: Machine
+        run: ./machine.sh 2>&1 | tee machine.txt
+      - name: Native
+        run: |
+          (cd zcmp && cargo build --release 2>&1 | { grep -E '^error' -A14 | head -80 || true; })
+          ./run.sh "native" zcmp/target/release/zcmp 2>&1 | tee native.txt
+      - name: Native, no auto-vectorization
+        run: |
+          (cd zcmp && RUSTFLAGS="-C no-vectorize-loops -C no-vectorize-slp" cargo build --release --target-dir target-scalar 2>&1 | { grep -E '^error' -A14 | head -80 || true; })
+          ./run.sh "native, no auto-vectorization" zcmp/target-scalar/release/zcmp 2>&1 | tee scalar.txt
+      - name: wasm32 in Node
+        run: |
+          cd zwasm
+          cargo build --release --target wasm32-unknown-unknown 2>&1 | { grep -E '^error' -A14 | head -80 || true; }
+          RUSTFLAGS="-C target-feature=+simd128" cargo build --release --target wasm32-unknown-unknown --target-dir target-simd 2>&1 | { grep -E '^error' -A14 | head -80 || true; }
+          cd ..
+          {
+            echo "=== wasm32"
+            node bench.mjs zwasm/target/wasm32-unknown-unknown/release/zwasm.wasm
+            echo "=== wasm32 +simd128"
+            node bench.mjs zwasm/target-simd/wasm32-unknown-unknown/release/zwasm.wasm
+          } 2>&1 | tee wasm.txt
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo '```text'
+            cat machine.txt native.txt scalar.txt wasm.txt 2>/dev/null
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # i686 has SSE2, so the fold is vectorized; i586 has no SSE2, so it isn't.
+  x86-32:
+    name: 32-bit x86
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust and a 32-bit linker
+        run: |
+          rustup update stable --no-self-update && rustup default stable
+          rustup target add i686-unknown-linux-gnu i586-unknown-linux-gnu
+          sudo apt-get update -q && sudo apt-get install -y -q gcc-multilib
+      - name: Machine
+        run: ./machine.sh 2>&1 | tee result.txt
+      - name: Run
+        run: |
+          for t in i686-unknown-linux-gnu i586-unknown-linux-gnu; do
+            (cd zcmp && cargo build --release --target $t 2>&1 | { grep -E '^error' -A14 | head -80 || true; })
+            ./run.sh "$t" zcmp/target/$t/release/zcmp 2>&1 | tee -a result.txt
+          done
+      - name: Summary
+        if: always()
+        run: |
+          { echo '```text'; cat result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  # 32-bit ARM code, run by the arm64 runner's CPU. The default armv7 target has no NEON.
+  arm-32:
+    name: 32-bit ARM
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER: arm-linux-gnueabihf-gcc
+      CARGO_TARGET_THUMBV7NEON_UNKNOWN_LINUX_GNUEABIHF_LINKER: arm-linux-gnueabihf-gcc
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust and a 32-bit linker
+        run: |
+          rustup update stable --no-self-update && rustup default stable
+          rustup target add armv7-unknown-linux-gnueabihf thumbv7neon-unknown-linux-gnueabihf
+          sudo apt-get update -q && sudo apt-get install -y -q gcc-arm-linux-gnueabihf
+      - name: Machine
+        run: ./machine.sh 2>&1 | tee result.txt
+      - name: Run
+        run: |
+          for t in armv7-unknown-linux-gnueabihf thumbv7neon-unknown-linux-gnueabihf; do
+            (cd zcmp && cargo build --release --target $t 2>&1 | { grep -E '^error' -A14 | head -80 || true; })
+            ./run.sh "$t" zcmp/target/$t/release/zcmp 2>&1 | tee -a result.txt
+          done
+      - name: Summary
+        if: always()
+        run: |
+          { echo '```text'; cat result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
